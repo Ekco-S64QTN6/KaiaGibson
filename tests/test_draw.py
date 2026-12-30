@@ -7,6 +7,7 @@ import unittest
 import numpy as np
 
 from gibson import app
+from gibson.moods import CHANGE, MOODS, Weather
 
 
 class Drawing(unittest.TestCase):
@@ -16,6 +17,9 @@ class Drawing(unittest.TestCase):
             cls.win, cls.show, cls.canvas = app.offscreen(argparse.Namespace(cameras=2, seed=3, mood=None, samples=4), 2, 480, 270)
         except (RuntimeError, OSError) as e:
             raise unittest.SkipTest(str(e))
+
+    def setUp(self):
+        self.show.cameras, self.show.weather = [app.Camera(3, i) for i in range(2)], Weather(3)
 
     def picture(self, t):
         self.show.draw(t, self.canvas.id)
@@ -32,7 +36,6 @@ class Drawing(unittest.TestCase):
         self.assertGreater(np.abs(left - right).mean(), 10)
 
     def test_every_light_is_its_own(self):
-        from gibson.moods import MOODS, Weather
         seen = {}
         for name in MOODS:
             self.show.weather = Weather(1, name)
@@ -44,17 +47,23 @@ class Drawing(unittest.TestCase):
 
     def test_a_new_light_comes_as_a_wave(self):
         """Half way through a change both lights are in the picture; before and after, one."""
-        from gibson.moods import CHANGE, Weather
         w = Weather(3)
         i = next(k for k, s in enumerate(w.spells) if s[1] == "alert")
         t0 = w.spells[i][0]
-        self.show.weather, cam = w, self.show.cameras[0]
-        cam.new(t0 - 60)
-        red = lambda a: ((a[:, :480, 0] > a[:, :480, 2] * 1.3) & (a[:, :480].max(2) > 40)).mean()   # noqa: E731
-        before, half, after = (red(self.picture(t0 + d)) for d in (-1, CHANGE * .38, CHANGE + 1))
-        self.assertLess(before, .1)
-        self.assertTrue(before + .05 < half < after, (before, half, after))
-        self.assertGreater(after, .4)
+        self.show.weather = w
+        for cam in self.show.cameras:
+            cam.new(t0 - 60)
+
+        def share(t):
+            a = self.picture(t)[:, :480]
+            lit = a.max(2) > 40
+            red = a[:, :, 0] > a[:, :, 2] * 1.3
+            return (lit & red).sum() / lit.sum()
+        self.assertLess(share(t0 - 1), .05)
+        way = [share(t0 + CHANGE * k) for k in (.03, .06, .1, .15, .2, .3, .5)]
+        self.assertTrue(any(.08 < k < .92 for k in way), way)
+        self.assertLess(way[0], way[-1])
+        self.assertGreater(share(t0 + CHANGE + 1), .8)
 
     def test_a_new_flight_begins_in_the_dark(self):
         cam = app.Camera(3, 0)
