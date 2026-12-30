@@ -3,6 +3,7 @@ out vec4 oColor;
 uniform mat3 uLook;                     // right, up, ahead
 uniform vec2 uTan;
 void main() {
+    gTurn = smoothstep(.35, 1., uWave.z / uReach);
     vec3 d = normalize(uLook * vec3((vUV * 2. - 1.) * uTan, 1));
     float flat_ = length(d.xz), up = d.y / flat_, end = uEye.y / uReach;     // `end`: where the city stops, below the horizon
     vec3 c = uHaze * (up > 0. ? 1.5 * exp(-up * 13.) + .10 * exp(-up * 2.5) : 1.5 * exp(-max(0., -up - end) * 13.));

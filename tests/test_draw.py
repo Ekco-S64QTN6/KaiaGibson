@@ -42,6 +42,20 @@ class Drawing(unittest.TestCase):
         self.assertTrue(b2 > 1.4 * g2 > 1.4 * r2, "blue")
         self.assertTrue(r3 > 1.4 * g3 and r3 > 1.4 * b3, "red")
 
+    def test_a_new_light_comes_as_a_wave(self):
+        """Half way through a change both lights are in the picture; before and after, one."""
+        from gibson.moods import CHANGE, Weather
+        w = Weather(3)
+        i = next(k for k, s in enumerate(w.spells) if s[1] == "alert")
+        t0 = w.spells[i][0]
+        self.show.weather, cam = w, self.show.cameras[0]
+        cam.new(t0 - 60)
+        red = lambda a: ((a[:, :480, 0] > a[:, :480, 2] * 1.3) & (a[:, :480].max(2) > 40)).mean()   # noqa: E731
+        before, half, after = (red(self.picture(t0 + d)) for d in (-1, CHANGE * .38, CHANGE + 1))
+        self.assertLess(before, .1)
+        self.assertTrue(before + .05 < half < after, (before, half, after))
+        self.assertGreater(after, .4)
+
     def test_a_new_flight_begins_in_the_dark(self):
         cam = app.Camera(3, 0)
         end = cam.t0 + cam.flight.length

@@ -46,8 +46,10 @@ class Program:
 
 
 class Renderer:
-    def __init__(self, gl: GL, w: int, h: int, samples: int = 4, seed: int = 1):
-        self.gl, self.w, self.h = gl, w, h
+    def __init__(self, gl: GL, w: int, h: int, samples: int = 4, seed: int = 1, film: bool = False):
+        """`film`: more exact colours and a place to add up pictures, for expose()."""
+        self.gl, self.w, self.h, self.film = gl, w, h, film
+        self.colour = 0x881A if film else 0x8C3A            # half floats; or 11 bits, half the size and as good to look at
         gl.BindVertexArray(gl.one(gl.GenVertexArrays))      # everything is read from buffers; GL wants one anyway
         self.things = Program(gl, "things", "things.vert", "things.frag")
         self.traces = Program(gl, "traces", "trace.vert", "trace.frag")
@@ -56,8 +58,9 @@ class Renderer:
         self.down = Program(gl, "down", "full.vert", "down.frag")
         self.up = Program(gl, "up", "full.vert", "up.frag")
         self.last = Program(gl, "last", "full.vert", "last.frag")
+        self.add = Program(gl, "add", "full.vert", "add.frag")
         self.buffers = [gl.one(gl.GenBuffers) for _ in range(3)]
-        self.uniforms, self.common = gl.one(gl.GenBuffers), np.zeros(64, np.float32)
+        self.uniforms, self.common = gl.one(gl.GenBuffers), np.zeros(108, np.float32)
         segs, self.far = board.make()
         self.stride = segs.shape[1]
         self.fill(1, segs)
@@ -98,15 +101,17 @@ class Renderer:
         self.drawn = gl.one(gl.GenFramebuffers)
         rb = gl.one(gl.GenRenderbuffers)
         gl.BindRenderbuffer(0x8D41, rb)
-        gl.RenderbufferStorageMultisample(0x8D41, samples, 0x8C3A, self.w, self.h)
+        gl.RenderbufferStorageMultisample(0x8D41, samples, self.colour, self.w, self.h)
         gl.BindFramebuffer(0x8D40, self.drawn)
         gl.FramebufferRenderbuffer(0x8D40, 0x8CE0, 0x8D41, rb)
         self.levels = []
         w, h = self.w, self.h
-        for i in range(LEVELS + 1):
+        for i in range(LEVELS + 1 + self.film):
+            if i == LEVELS + 1:
+                w, h = self.w, self.h
             tex, fb = gl.one(gl.GenTextures), gl.one(gl.GenFramebuffers)
             gl.BindTexture(0x0DE1, tex)
-            gl.TexImage2D(0x0DE1, 0, 0x8C3A, w, h, 0, 0x1907, 0x1406, None)
+            gl.TexImage2D(0x0DE1, 0, self.colour, w, h, 0, 0x1907, 0x1406, None)
             for k, v in ((0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)):
                 gl.TexParameteri(0x0DE1, k, v)
             gl.BindFramebuffer(0x8D40, fb)
@@ -126,8 +131,33 @@ class Renderer:
         p[2, 2], p[2, 3], p[3, 2] = -(f + n) / (f - n), -2 * f * n / (f - n), -1
         return (p @ view).astype(np.float32)
 
-    def draw(self, here: city.City, camera, now: float, mood: np.ndarray, to: int, x: int, y: int, wave=(0, 0, 0, 0), fade: float = 1.0):
-        """One camera's view (eye, right, up, look, degrees across), into framebuffer `to` with its lower left corner at x, y. `here`: the city around it."""
+    def draw(self, here: city.City, camera, now: float, mood, to: int, x: int, y: int, wave=(0, 0, 0, 0), fade: float = 1.0):
+        """One camera's view (eye, right, up, look, degrees across), into framebuffer `to` with its lower left corner at x, y. `here`: the city around it. `mood`: the light, and the one that comes behind the wave."""
+        self.scene(here, camera, now, mood, wave)
+        self.resolve(self.levels[0][1])
+        self.finish(to, x, y, now, fade)
+
+    def expose(self, here: city.City, moments, mood, to: int, fade: float = 1.0):
+        """One frame of film: the light of several moments, [(camera, now, wave)], added up while the shutter is open."""
+        gl, n = self.gl, len(moments)
+        once, sum_ = self.levels[LEVELS + 1], self.levels[0]
+        gl.BindFramebuffer(0x8D40, sum_[1])
+        gl.ClearColor(0, 0, 0, 1)
+        gl.Clear(0x4000)
+        for camera, now, wave in moments:
+            self.scene(here, camera, now, mood, wave)
+            self.resolve(once[1])
+            gl.Enable(0x0BE2)
+            gl.BlendFunc(1, 1)
+            gl.BindFramebuffer(0x8D40, sum_[1])
+            gl.UseProgram(self.add.id)
+            self.add.set(uGain=1.0 / n)
+            gl.ActiveTexture(0x84C0)
+            gl.BindTexture(0x0DE1, once[0])
+            gl.DrawArrays(4, 0, 3)
+        self.finish(to, 0, 0, moments[0][1], fade)
+
+    def scene(self, here: city.City, camera, now: float, mood, wave):
         gl, (eye, right, up, look, wide) = self.gl, camera
         self.tan = (math.tan(math.radians(wide) / 2), math.tan(math.radians(wide) / 2) * self.h / self.w)
         corner = 1 / math.sqrt(1 + self.tan[0] ** 2 + self.tan[1] ** 2)
@@ -142,10 +172,9 @@ class Renderer:
         self.fill(2, squares)
         u = self.common
         u[:16] = self.matrix(eye, right, up, look).T.ravel()
-        rows = u[16:60].reshape(11, 4)
-        rows[0, :3], rows[1:, :3] = eye, mood
-        rows[:5, 3] = now % 36000, 2 * self.tan[1] / self.h, .021, city.REACH - 1.5, beat(now)
-        u[60:] = wave
+        u[16:24] = *eye, now % 36000, 2 * self.tan[1] / self.h, .021, city.REACH - 1.5, beat(now)
+        u[24:28] = wave
+        u[28:].reshape(20, 4)[:, :3] = np.concatenate(mood)
         gl.BindBuffer(0x8A11, self.uniforms)
         gl.BufferData(0x8A11, u.nbytes, data(u), 0x88E0)
         gl.BindBufferBase(0x8A11, 0, self.uniforms)
@@ -187,17 +216,19 @@ class Renderer:
         gl.BlendFunc(1, 0x0303)
         use(self.things, uMirror=0.0, uFirst=0)
         gl.DrawArraysInstanced(4, 0, 60, len(things))
-        self.finish(to, x, y, now, fade)
 
     def gl_matrix3(self, where: int, m: np.ndarray):
         self.gl.UniformMatrix3fv(where, 1, 0, data(m))
 
+    def resolve(self, to: int):
+        gl = self.gl
+        gl.BindFramebuffer(0x8CA8, self.drawn)
+        gl.BindFramebuffer(0x8CA9, to)
+        gl.BlitFramebuffer(0, 0, self.w, self.h, 0, 0, self.w, self.h, 0x4000, 0x2600)
+
     def finish(self, to, x, y, now, fade):
         gl = self.gl
         gl.Disable(0x0BE2)
-        gl.BindFramebuffer(0x8CA8, self.drawn)
-        gl.BindFramebuffer(0x8CA9, self.levels[0][1])
-        gl.BlitFramebuffer(0, 0, self.w, self.h, 0, 0, self.w, self.h, 0x4000, 0x2600)
         gl.UseProgram(self.down.id)
         for i in range(1, LEVELS + 1):
             _, fb, w, h = self.levels[i]

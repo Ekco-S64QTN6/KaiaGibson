@@ -15,7 +15,7 @@ import numpy as np
 from . import eggs, gl
 from .city import City
 from .flight import Flight
-from .moods import MOODS, Weather
+from .moods import CHANGE, MOODS, Weather, ring
 from .render import Canvas, Renderer
 
 TITLE, APP = "KAIA // GIBSON", "kaia-gibson"
@@ -36,8 +36,8 @@ class Camera:
         self.flight = Flight(self.seed * 10 + self.number, first=first, start=(rng.randrange(-400, 400), rng.randrange(-400, 400)))
         self.t0 = now
 
-    def at(self, now: float):
-        """(camera, fade, ring of light)."""
+    def at(self, now: float, change: float = 1e9):
+        """(camera, fade, ring of light). `change`: how many seconds ago the light began to change."""
         t = now - self.t0
         if t > self.flight.length - .1:
             self.seed += 1
@@ -45,13 +45,12 @@ class Camera:
             t = 0.0
         fade = min(1.0, max(0.0, t) / DARK, max(0.0, (self.flight.length - .1 - t) / DARK))
         n = math.floor((t + 40) / RIPPLE)
-        age = t + 40 - n * RIPPLE
-        ring = (0.0, 0.0, 0.0, 0.0)
-        if n > 0 and age < 9:
-            eye, _, _, look = self.flight.at(n * RIPPLE - 40)
-            r = age * 11.0
-            ring = (eye[0] + look[0] * 16, eye[2] + look[2] * 16, r, 1.4 * math.exp(-r / 45) * min(1.0, age * 2))
-        return (*self.flight.at(t), self.flight.lens(t)), fade * fade * (3 - 2 * fade), ring
+        age = change if change < CHANGE else t + 40 - n * RIPPLE if n > 0 else 1e9
+        wave = (0.0, 0.0, -9.0, 0.0)
+        if age < CHANGE:
+            eye, _, _, look = self.flight.at(max(0.0, t - age))
+            wave = (eye[0] + look[0] * 9, eye[2] + look[2] * 9, *ring(age))
+        return (*self.flight.at(t), self.flight.lens(t)), fade * fade * (3 - 2 * fade), wave
 
 
 class Show:
@@ -66,10 +65,10 @@ class Show:
                 self.renderers[w, h] = Renderer(g, w, h, samples)
 
     def draw(self, now: float, to: int = 0):
-        mood = self.weather.at(now)
+        *mood, change = self.weather.at(now)
         for cam, (x, y, w, h) in zip(self.cameras, self.panes):
-            view, fade, ring = cam.at(now)
-            self.renderers[w, h].draw(cam.city, view, now, mood, to, x, y, ring, fade)
+            view, fade, wave = cam.at(now, change)
+            self.renderers[w, h].draw(cam.city, view, now, mood, to, x, y, wave, fade)
 
 
 def layout(monitors) -> tuple[int, int, list]:

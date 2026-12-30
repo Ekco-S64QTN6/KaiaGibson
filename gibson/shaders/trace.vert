@@ -43,6 +43,7 @@ void main() {
         vUV = vec2(mix(q.s.x, q.s.y, end), side * wide);
         vLine = vec4(w, q.k.x, 0, q.k.z);
     }
+    gTurn = turned(at.xz);
     vWorld = (o & 4) > 0 ? 1. : 0.;
     vColor = (q.s.w < .5 ? uTrace : q.s.w < 1.5 ? mix(uTrace, uPin, .8) : q.s.w < 2.5 ? uTrace * .4 : uAway) * q.k.w;
     vAt = vec3(p.x + sq.x, 0, p.y + sq.y);

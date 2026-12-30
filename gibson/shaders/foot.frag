@@ -3,6 +3,7 @@ in vec2 vUV;
 flat in vec2 vSize;
 out vec4 oColor;
 void main() {                           // what a tower, or a dart going by, throws on the ground
+    gTurn = turned(vAt.xz);
     float air = fog(distance(vAt, uEye));
     if (vSize.x < 0.) {
         float d = length(vUV);

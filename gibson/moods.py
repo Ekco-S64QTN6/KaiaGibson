@@ -17,7 +17,15 @@ MOODS = {
     "alert": ((.36, .070, .035), (1.0, .33, .13), (1.0, .42, .26), (.09, .27, 1.0), (.10, .52, 1.0), (1.0, .50, .14), (.085, .016, .012),
               (.30, .90, 1.0), (.30, .90, 1.0), (.30, .95, 1.0)),
 }
-CHANGE = 14.0                           # seconds from one to the next
+CHANGE = 11.0                           # seconds until the last of the city has changed
+
+
+def ring(age: float) -> tuple[float, float]:
+    """(radius, strength) of a ring of light, so many seconds after it set out."""
+    if age < 0:
+        return -9.0, 0.0
+    r = 5.0 * age + .42 * age * age
+    return r, 1.5 * float(np.exp(-r / 52)) * min(1.0, age * 2)
 
 
 class Weather:
@@ -35,11 +43,10 @@ class Weather:
             last = name
         self.fixed = fixed
 
-    def at(self, t: float) -> np.ndarray:
+    def at(self, t: float) -> tuple[np.ndarray, np.ndarray, float]:
+        """(the light, the one it is changing to, how many seconds ago that began)."""
         i = max(0, int(np.searchsorted([s[0] for s in self.spells], t, "right")) - 1)
-        now = np.array(MOODS[self.spells[i][1]])
-        if not i:
-            return now
-        u = min(1.0, (t - self.spells[i][0]) / CHANGE)
-        u = u * u * (3 - 2 * u)
-        return np.array(MOODS[self.spells[i - 1][1]]) * (1 - u) + now * u
+        now, age = np.array(MOODS[self.spells[i][1]]), t - self.spells[i][0]
+        if not i or age > CHANGE:
+            return now, now, 1e9
+        return np.array(MOODS[self.spells[i - 1][1]]), now, age

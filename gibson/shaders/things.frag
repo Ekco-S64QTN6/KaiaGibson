@@ -18,6 +18,7 @@ float mirrored(vec3 r, float seed) {
 }
 
 void main() {
+    gTurn = turned(vAt.xz);
     vec3 to = vAt - uEye;
     float dist = length(to), air = fog(dist);
     to /= dist;
