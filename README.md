@@ -67,4 +67,4 @@ python3 -m unittest -q tests.test_draw     # draws without a window; skipped whe
 ```
 
 The tests fly an hour of it against the towers that are really there: the camera never comes
-nearer to the glass than the width of a hand.
+nearer to the glass than a sixth of a tower's width.
